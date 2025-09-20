@@ -1,0 +1,318 @@
+string button.saveingdrive(String caseID)
+{
+// Function: Upload Case attachments & notes to Google Drive
+// Attach this function to a Custom Button in the Cases module
+accountName = "";
+caseId = caseID.toLong();
+// info caseId ;
+// Step 1: Fetch Case + Account info
+caseRec = zoho.crm.getRecordById("Cases",caseId);
+info caseRec;
+if(caseRec.containKey("Account_Name"))
+{
+	accountMap = caseRec.get("Account_Name");
+	if(accountMap != null)
+	{
+		accountName = accountMap.get("name");
+	}
+}
+if(accountName == "")
+{
+	accountName = "No_Account";
+}
+// // Sanitize account name for folder
+pattern = " ";
+accountName = replaceAll(accountName,pattern,"",false);
+// accountName = replaceAll(accountName, "[^a-zA-Z0-9_\\- ]","", false);
+// Build the body map
+ // Step 2: Define fixed CASES folder ID
+    fixedCasesFolderId = "1QK8cHna_eNYks-JjsqeR-RNBy2wNUxhR";
+
+    // Step 3: Create AccountName folder under fixed CASES folder
+    bodyMapAccount = Map();
+    bodyMapAccount.put("name", accountName);
+    bodyMapAccount.put("mimeType", "application/vnd.google-apps.folder");
+    parentsListAcc = List();
+    parentsListAcc.add(fixedCasesFolderId);
+    bodyMapAccount.put("parents", parentsListAcc);
+    bodyJsonAccount = bodyMapAccount.toString();
+//old code start --?
+// bodyMap = Map();
+// bodyMap.put("name",accountName);
+// bodyMap.put("mimeType","application/vnd.google-apps.folder");4
+
+// // Convert to JSON string explicitly if needed
+// bodyJson = bodyMap.toString();
+//old code end here---?
+// Zoho usually serializes this to JSON
+// info "Creating folder with payload: " + bodyJson;
+// Step 2: Create parent folder in Google Drive
+parentFolderResp = invokeurl
+[
+	url :"https://www.googleapis.com/drive/v3/files"
+	type :POST
+	body:bodyJsonAccount
+	headers:{"Content-Type":"application/json"}
+	connection:"google_drive_conn"
+];
+parentFolderId = parentFolderResp.get("id");
+info "Parent folder create response: " + parentFolderResp.toString();
+if(parentFolderId == null || parentFolderId.trim().length() == 0)
+{
+	info "parentFolderId is null or empty. Cannot make subfolder.";
+	return "";
+}
+// Step 3: Create subfolders (Attachments + Notes)
+// Build body map for "Attachments" subfolder
+bodyMapAtt = Map();
+bodyMapAtt.put("name","Attachments");
+bodyMapAtt.put("mimeType","application/vnd.google-apps.folder");
+// add parent folder id into parents array
+parents = List();
+parentListAtt = List();
+parentListAtt.add(parentFolderId);
+bodyMapAtt.put("parents",parentListAtt);
+// Convert to JSON string (Zoho usually handles map→JSON, but this helps debug)
+bodyJsonAtt = bodyMapAtt.toString();
+// info "Creating subfolder 'Attachments' with payload: " + bodyJsonAtt;
+attachmentsFolderResp = invokeurl
+[
+	url :"https://www.googleapis.com/drive/v3/files"
+	type :POST
+	body:bodyJsonAtt
+	headers:{"Content-Type":"application/json"}
+	connection:"google_drive_conn"
+];
+attachmentsFolderId = attachmentsFolderResp.get("id");
+// info "attachments folder create response: " + attachmentsFolderResp.toString();
+// Build body map for "Notes" subfolder
+bodyMapNotes = Map();
+bodyMapNotes.put("name","Notes");
+bodyMapNotes.put("mimeType","application/vnd.google-apps.folder");
+// Create a list for parents, add parentFolderId
+parentsList = List();
+parentsList.add(parentFolderId);
+bodyMapNotes.put("parents",parentsList);
+// Convert to JSON string for debugging
+bodyJsonNotes = bodyMapNotes.toString();
+// info "Creating subfolder 'Notes' with payload: " + bodyJsonNotes;
+notesFolderResp = invokeurl
+[
+	url :"https://www.googleapis.com/drive/v3/files"
+	type :POST
+	body:bodyJsonNotes
+	headers:{"Content-Type":"application/json"}
+	connection:"google_drive_conn"
+];
+notesFolderId = notesFolderResp.get("id");
+info "Notes folder create response: " + notesFolderResp.toString();
+// Step 4: Collect Attachments for Case
+attList = zoho.crm.getRelatedRecords("Attachments","Cases",caseId);
+attparentsList = List();
+attparentsList.add(attachmentsFolderId);
+// parentFolderId is the folder for case
+// info attList;
+for each  att in attList
+{
+	attId = att.get("id");
+	fileName = att.get("File_Name");
+	// Download attachment via Zoho CRM API
+	//     downloadResponse = zoho.crm.downloadAttachment("Cases", caseId, attId);
+	// 	fileDownload = invokeUrl
+	// 		[
+	// 		  url: "https://www.zohoapis.com/crm/v8/Cases/" + caseId + "/Attachments/" + attId
+	// 		  type: GET
+	// 		  connection: "zcrm"
+	// 		];
+	// info fileDownload;
+	fileDownload = invokeapi
+	[
+		service :zohocrm
+		path :"crm/v7/Cases/" + caseId + "/Attachments/" + attId
+		type :GET
+	];
+	info fileName;
+	safeFileName = accountName + "_Case" + caseId + "_Attachment_" + fileName;
+	info safeFileName;
+	// Generate a unique boundary string for the multipart request
+	metaData = Map();
+	metaData.put("name",fileName);
+	metaData.put("mimeType","application/octet-stream");
+	metaData.put("parents",attparentsList);
+	metaPart = Map();
+	metaPart.put("stringPart","true");
+	metaPart.put("paramName","metadata");
+	metaPart.put("content",metaData.toString());
+	metaPart.put("contentType","application/json");
+	mimeType = "application/octet-stream";
+	if(fileName.endsWith(".pdf"))
+	{
+		mimeType = "application/pdf";
+	}
+	else if(fileName.endsWith(".docx"))
+	{
+		mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+	}
+	else if(fileName.endsWith(".doc"))
+	{
+		mimeType = "application/msword";
+	}
+	else if(fileName.endsWith(".jpg") || fileName.endsWith(".jpeg"))
+	{
+		mimeType = "image/jpeg";
+	}
+	else if(fileName.endsWith(".png"))
+	{
+		mimeType = "image/png";
+	}
+	else if(fileName.endsWith(".txt"))
+	{
+		mimeType = "text/plain";
+	}
+	else if(fileName.endsWith(".xlsx"))
+	{
+		mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+	}
+	else if(fileName.endsWith(".xls"))
+	{
+		mimeType = "application/vnd.ms-excel";
+	}
+	else if(fileName.endsWith(".pptx"))
+	{
+		mimeType = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+	}
+	else if(fileName.endsWith(".ppt"))
+	{
+		mimeType = "application/vnd.ms-powerpoint";
+	}
+	else if(fileName.endsWith(".csv"))
+	{
+		mimeType = "text/csv";
+	}
+	else if(fileName.endsWith(".zip"))
+	{
+		mimeType = "application/zip";
+	}
+	else if(fileName.endsWith(".rar"))
+	{
+		mimeType = "application/vnd.rar";
+	}
+	else if(fileName.endsWith(".gif"))
+	{
+		mimeType = "image/gif";
+	}
+	else if(fileName.endsWith(".bmp"))
+	{
+		mimeType = "image/bmp";
+	}
+	else if(fileName.endsWith(".svg"))
+	{
+		mimeType = "image/svg+xml";
+	}
+	else if(fileName.endsWith(".mp4"))
+	{
+		mimeType = "video/mp4";
+	}
+	else if(fileName.endsWith(".mp3"))
+	{
+		mimeType = "audio/mpeg";
+	}
+	else if(fileName.endsWith(".json"))
+	{
+		mimeType = "application/json";
+	}
+	else if(fileName.endsWith(".xml"))
+	{
+		mimeType = "application/xml";
+	}
+	filePart = Map();
+	filePart.put("paramName","file");
+	filePart.put("content",fileName);
+	filePart.put("fileName",fileName);
+	filePart.put("contentType",mimeType);
+	filesList = List();
+	filesList.add(metaPart);
+	filesList.add(filePart);
+	uploadResp = invokeurl
+	[
+		url :"https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true"
+		type :POST
+		files:filesList
+		connection:"google_drive_conn"
+	];
+	info uploadResp;
+	// Check and handle the API response
+	//     uploadedId = uploadResp.get("id");
+	// 	info uploadedId ;
+	//     // Rename + move into Attachments folder
+	//     updateResp = invokeurl
+	//     [
+	//         url :"https://www.googleapis.com/drive/v3/files/" + uploadedId
+	//         type :PATCH
+	//         connection:"google_drive_conn"
+	//         headers:{"Content-Type":"application/json"}
+	//         body: {"name":safeFileName,"parents":[attachmentsFolderId]}
+	//     ];
+}
+// Step 5: Collect Notes for Case
+notesList = zoho.crm.getRelatedRecords("Notes","Cases",caseId);
+info notesList;
+noteparentsList = List();
+noteparentsList.add(notesFolderId);
+// parentFolderId is the note folder for case
+for each  note in notesList
+{
+	noteId = note.get("id");
+	noteTitle = ifnull(note.get("Note_Title"),"Case Note");
+	noteContent = ifnull(note.get("Note_Content"),"");
+	safeNoteName = accountName + "_Case" + caseId + "_Note_" + noteId + ".txt";
+	metaDatafornote = Map();
+	metaDatafornote.put("name",noteTitle);
+	metaDatafornote.put("mimeType","text/plain");
+	metaDatafornote.put("parents",noteparentsList);
+	metaPartfornote = Map();
+	metaPartfornote.put("paramName","metadata");
+	metaPartfornote.put("stringPart","true");
+	metaPartfornote.put("content",metaDatafornote.toString());
+	metaPartfornote.put("contentType","application/json");
+	//my own login start
+	filePartforonote = Map();
+	filePartforonote.put("paramName","file");
+	filePartforonote.put("fileName",safeNoteName);
+	filePartforonote.put("contentType","text/plain");
+	filePartforonote.put("content",noteContent);
+	filesList = List();
+	filesList.add(metaPartfornote);
+	filesList.add(filePartforonote);
+	//my own login end
+	// Upload note as text file
+	// 	Create the metadata map, including the 'parents' property
+	// 	file_metadata = {
+	//     "name": safeNoteName,
+	//     "mimeType": "text/plain",
+	//     "parents": notesFolderId // 'parents' property is a list containing the folder ID
+	// };
+	uploadNote = invokeurl
+	[
+		url :"https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true"
+		type :POST
+		files:filesList
+		connection:"google_drive_conn"
+	];
+	noteFileId = uploadNote.get("id");
+	info uploadNote;
+	// 	updateNote = invokeurl
+	// 	[
+	// 		url :"https://www.googleapis.com/drive/v3/files/" + noteFileId
+	// 		type :PATCH
+	// 		body:{"name":safeNoteName,}
+	// 		headers:{"Content-Type":"application/json"}
+	// 		connection:"google_drive_conn"
+	// 	];
+}
+// Step 6: Save Google Drive Folder Link back into Case
+// driveLink = "https://drive.google.com/drive/folders/" + parentFolderId;
+// updateCase = zoho.crm.updateRecord("Cases",caseId,{"Drive_Folder_Link":driveLink});
+// info "Files uploaded successfully. Drive folder: " + driveLink;
+return "The case data has been successfully uploaded to Google Drive.";
+}
