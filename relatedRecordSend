@@ -1,0 +1,317 @@
+string button.send_account_details_to_gdrive(String accountID)
+{
+accountRec = zoho.crm.getRecordById("Accounts",accountID);
+notesList = zoho.crm.getRelatedRecords("Notes","Accounts",accountID);
+attList = zoho.crm.getRelatedRecords("Attachments","Accounts",accountID);
+contactslist = zoho.crm.getRelatedRecords("Contacts","Accounts",accountID);
+
+info contactslist;
+
+
+// attachmentdatainaccount = zoho.crm.getRelatedRecords("Attachments","Accounts",accountID);
+
+accountName = accountRec.get("Account_Name");
+
+if(accountName == "")
+{
+	accountName = "No_Account";
+}
+// // Sanitize account name for folder
+pattern = " ";
+accountName = replaceAll(accountName,pattern,"",false);
+fixedCasesFolderId = "1Hqi_uDnnsAASy6Jh85sTLJd5y4kPApFf";
+
+bodyMapAccount = Map();
+bodyMapAccount.put("name",accountName);
+bodyMapAccount.put("mimeType","application/vnd.google-apps.folder");
+parentsListAcc = List();
+parentsListAcc.add(fixedCasesFolderId);
+bodyMapAccount.put("parents",parentsListAcc);
+bodyJsonAccount = bodyMapAccount.toString();
+parentFolderResp = invokeurl
+[
+	url :"https://www.googleapis.com/drive/v3/files"
+	type :POST
+	body:bodyJsonAccount
+	headers:{"Content-Type":"application/json"}
+	connection:"google_drive_conn"
+];
+parentFolderId = parentFolderResp.get("id");
+
+
+bodyMapAtt = Map();
+bodyMapAtt.put("name","Attachments");
+bodyMapAtt.put("mimeType","application/vnd.google-apps.folder");
+// add parent folder id into parents array
+parents = List();
+parentListAtt = List();
+parentListAtt.add(parentFolderId);
+bodyMapAtt.put("parents",parentListAtt);
+// Convert to JSON string (Zoho usually handles map→JSON, but this helps debug)
+bodyJsonAtt = bodyMapAtt.toString();
+// info "Creating subfolder 'Attachments' with payload: " + bodyJsonAtt;
+attachmentsFolderResp = invokeurl
+[
+	url :"https://www.googleapis.com/drive/v3/files"
+	type :POST
+	body:bodyJsonAtt
+	headers:{"Content-Type":"application/json"}
+	connection:"google_drive_conn"
+];
+attachmentsFolderId = attachmentsFolderResp.get("id");
+attparentsList = List();
+attparentsList.add(attachmentsFolderId);
+for each  att in attList
+{
+	attId = att.get("id");
+	fileName = att.get("File_Name");	
+    fileDownload = invokeapi
+    [
+    	service: ZohoCRM
+    	path: "crm/v7/Accounts/" + accountID + "/Attachments/" + attId
+    	type: GET
+    	
+    ];
+	info fileDownload;
+	info fileName;
+	
+	// Generate a unique boundary string for the multipart request
+	metaData = Map();
+	metaData.put("name",fileName);
+	metaData.put("mimeType","application/octet-stream");
+	metaData.put("parents",attparentsList);
+	metaPart = Map();
+	metaPart.put("stringPart","true");
+	metaPart.put("paramName","metadata");
+	metaPart.put("content",metaData.toString());
+	metaPart.put("contentType","application/json");
+	mimeType = "application/octet-stream";
+	if(fileName.endsWith(".pdf"))
+	{
+		mimeType = "application/pdf";
+	}
+	else if(fileName.endsWith(".docx"))
+	{
+		mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+	}
+	else if(fileName.endsWith(".doc"))
+	{
+		mimeType = "application/msword";
+	}
+	else if(fileName.endsWith(".jpg") || fileName.endsWith(".jpeg"))
+	{
+		mimeType = "image/jpeg";
+	}
+	else if(fileName.endsWith(".png"))
+	{
+		mimeType = "image/png";
+	}
+	else if(fileName.endsWith(".txt"))
+	{
+		mimeType = "text/plain";
+	}
+	else if(fileName.endsWith(".xlsx"))
+	{
+		mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+	}
+	else if(fileName.endsWith(".xls"))
+	{
+		mimeType = "application/vnd.ms-excel";
+	}
+	else if(fileName.endsWith(".pptx"))
+	{
+		mimeType = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+	}
+	else if(fileName.endsWith(".ppt"))
+	{
+		mimeType = "application/vnd.ms-powerpoint";
+	}
+	else if(fileName.endsWith(".csv"))
+	{
+		mimeType = "text/csv";
+	}
+	else if(fileName.endsWith(".zip"))
+	{
+		mimeType = "application/zip";
+	}
+	else if(fileName.endsWith(".rar"))
+	{
+		mimeType = "application/vnd.rar";
+	}
+	else if(fileName.endsWith(".gif"))
+	{
+		mimeType = "image/gif";
+	}
+	else if(fileName.endsWith(".bmp"))
+	{
+		mimeType = "image/bmp";
+	}
+	else if(fileName.endsWith(".svg"))
+	{
+		mimeType = "image/svg+xml";
+	}
+	else if(fileName.endsWith(".mp4"))
+	{
+		mimeType = "video/mp4";
+	}
+	else if(fileName.endsWith(".mp3"))
+	{
+		mimeType = "audio/mpeg";
+	}
+	else if(fileName.endsWith(".json"))
+	{
+		mimeType = "application/json";
+	}
+	else if(fileName.endsWith(".xml"))
+	{
+		mimeType = "application/xml";
+	}
+	filePart = Map();
+	filePart.put("paramName","file");
+	filePart.put("content",fileName);
+	filePart.put("fileName",fileName);
+	filePart.put("contentType",mimeType);
+	filesList = List();
+	filesList.add(metaPart);
+	filesList.add(filePart);
+	uploadResp = invokeurl
+	[
+		url :"https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true"
+		type :POST
+		files:filesList
+		connection:"google_drive_conn"
+	];
+	info uploadResp;
+}
+
+bodyMapNotes = Map();
+bodyMapNotes.put("name","Notes");
+bodyMapNotes.put("mimeType","application/vnd.google-apps.folder");
+// Create a list for parents, add parentFolderId
+parentsList = List();
+parentsList.add(parentFolderId);
+bodyMapNotes.put("parents",parentsList);
+// Convert to JSON string for debugging
+bodyJsonNotes = bodyMapNotes.toString();
+// info "Creating subfolder 'Notes' with payload: " + bodyJsonNotes;
+notesFolderResp = invokeurl
+[
+	url :"https://www.googleapis.com/drive/v3/files"
+	type :POST
+	body:bodyJsonNotes
+	headers:{"Content-Type":"application/json"}
+	connection:"google_drive_conn"
+];
+notesFolderId = notesFolderResp.get("id");
+noteparentsList = List();
+noteparentsList.add(notesFolderId);
+for each  note in notesList
+{
+	noteId = note.get("id");
+	noteTitle = ifnull(note.get("Note_Title"),"Case Note");
+	noteContent = ifnull(note.get("Note_Content"),"");
+	metaDatafornote = Map();
+	metaDatafornote.put("name",noteTitle);
+	metaDatafornote.put("mimeType","text/plain");
+	metaDatafornote.put("parents",noteparentsList);
+	metaPartfornote = Map();
+	metaPartfornote.put("paramName","metadata");
+	metaPartfornote.put("stringPart","true");
+	metaPartfornote.put("content",metaDatafornote.toString());
+	metaPartfornote.put("contentType","application/json");
+	//my own login start
+	filePartforonote = Map();
+	filePartforonote.put("paramName","file");
+	filePartforonote.put("fileName",noteTitle);
+	filePartforonote.put("contentType","text/plain");
+	filePartforonote.put("content",noteContent);
+	filesList = List();
+	filesList.add(metaPartfornote);
+	filesList.add(filePartforonote);
+	//my own login end
+	// Upload note as text file
+	// 	Create the metadata map, including the 'parents' property
+	// 	file_metadata = {
+	//     "name": safeNoteName,
+	//     "mimeType": "text/plain",
+	//     "parents": notesFolderId // 'parents' property is a list containing the folder ID
+	// };
+	uploadNote = invokeurl
+	[
+		url :"https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true"
+		type :POST
+		files:filesList
+		connection:"google_drive_conn"
+	];
+	noteFileId = uploadNote.get("id");
+	info uploadNote;
+	
+}
+//Contact Module work
+bodyMapContact = Map();
+bodyMapContact.put("name","Contacts");
+bodyMapContact.put("mimeType","application/vnd.google-apps.folder");
+// add parent folder id into parents array
+parents = List();
+parentListContacts = List();
+parentListContacts.add(parentFolderId);
+bodyMapContact.put("parents",parentListContacts);
+// Convert to JSON string (Zoho usually handles map→JSON, but this helps debug)
+bodyJsonContact = bodyMapContact.toString();
+// info "Creating subfolder 'Attachments' with payload: " + bodyJsonAtt;
+ContactFolderResp = invokeurl
+[
+	url :"https://www.googleapis.com/drive/v3/files"
+	type :POST
+	body:bodyJsonContact
+	headers:{"Content-Type":"application/json"}
+	connection:"google_drive_conn"
+];
+ContactFolderRespId = ContactFolderResp.get("id");
+ContactarentsList = List();
+ContactarentsList.add(ContactFolderRespId);
+for each  con in contactslist
+{
+	Id = con.get("id");
+	Title = ifnull(con.get("Full_Name"),"Name");
+	Email = ifnull(con.get("Email"),"Email");
+	metaDataforContact = Map();
+	metaDataforContact.put("name",Title);
+	metaDataforContact.put("mimeType","text/plain");
+	metaDataforContact.put("parents",ContactarentsList);
+	metaPartforContact = Map();
+	metaPartforContact.put("paramName","metadata");
+	metaPartforContact.put("stringPart","true");
+	metaPartforContact.put("content",metaDataforContact.toString());
+	metaPartforContact.put("contentType","application/json");
+	//my own login start
+	filePartforContact = Map();
+	filePartforContact.put("paramName","file");
+	filePartforContact.put("fileName",noteTitle);
+	filePartforContact.put("contentType","text/plain");
+	filePartforContact.put("content",noteContent);
+	filesList = List();
+	filesList.add(metaPartforContact);
+	filesList.add(filePartforContact);
+	//my own login end
+	// Upload note as text file
+	// 	Create the metadata map, including the 'parents' property
+	// 	file_metadata = {
+	//     "name": safeNoteName,
+	//     "mimeType": "text/plain",
+	//     "parents": notesFolderId // 'parents' property is a list containing the folder ID
+	// };
+	uploadContact = invokeurl
+	[
+		url :"https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true"
+		type :POST
+		files:filesList
+		connection:"google_drive_conn"
+	];
+	ContactFileId = uploadContact.get("id");
+	info ContactFileId;
+	}
+	
+	//deals
+return "";
+}
